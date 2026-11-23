@@ -1,4 +1,4 @@
-﻿/* -------------------------------------------------------------------------
+/* -------------------------------------------------------------------------
    HLS / DIRECT VIDEO INITIALISATION
    ------------------------------------------------------------------------- */
 
@@ -485,7 +485,7 @@ function initHlsPlayer(url, referer = 'https://embed.filmu.in/', useLocalProxy =
     }
 }
 
-const STREAM_API_URL = 'https://filmu-1.onrender.com/api/stream';
+const STREAM_API_URL = 'https://vidbolt.onrender.com/api/stream';
 const BACKUP_STREAM_API_URL = 'https://vidzy-0aej.onrender.com/api/stream';
 const MAIN_STREAM_REFERER = 'https://embed.filmu.in/';
 const BACKUP_STREAM_REFERER = 'https://player.vidzee.wtf/';
@@ -566,8 +566,9 @@ async function playMovie(movieId) {
     showLoader();
 
     try {
-        const { sourceUrl, referer, useLocalProxy } = await fetchStreamApi('movie', movieId);
+        const { data, sourceUrl, referer, useLocalProxy } = await fetchStreamApi('movie', movieId);
         initHlsPlayer(sourceUrl, referer, useLocalProxy);
+        await setThumbnailVtt(data?.thumbnails);
         loadSubtitlesFromUrlset(sourceUrl, referer);
         loadSubtitlesFromGithub('movie', movieId);
         loadSubtitlesFromWyzie('movie', movieId);
@@ -598,6 +599,7 @@ async function playEpisode(seriesId, seasonNumber, episodeNumber) {
         _epSeasonCache = {};
         _epLoadedSeason = null;
     }
+    prefetchEpisodeData(seriesId, seasonNumber);
     const expectedPath = `/tv/${seriesId}/S${seasonNumber}/E${episodeNumber}`;
     if (window.location.pathname !== expectedPath) {
         history.replaceState(null, '', expectedPath);
@@ -606,8 +608,9 @@ async function playEpisode(seriesId, seasonNumber, episodeNumber) {
     showLoader();
 
     try {
-        const { sourceUrl, referer, useLocalProxy } = await fetchStreamApi('tv', seriesId, seasonNumber, episodeNumber);
+        const { data, sourceUrl, referer, useLocalProxy } = await fetchStreamApi('tv', seriesId, seasonNumber, episodeNumber);
         initHlsPlayer(sourceUrl, referer, useLocalProxy);
+        await setThumbnailVtt(data?.thumbnails);
         loadSubtitlesFromUrlset(sourceUrl, referer);
         loadSubtitlesFromGithub('tv', seriesId, seasonNumber, episodeNumber);
         loadSubtitlesFromWyzie('tv', seriesId, seasonNumber, episodeNumber);

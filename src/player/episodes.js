@@ -1,4 +1,4 @@
-﻿/* -------------------------------------------------------------------------
+/* -------------------------------------------------------------------------
    EPISODE PANEL
    ------------------------------------------------------------------------- */
 const episodePanel         = document.getElementById('episode-panel');
@@ -18,6 +18,9 @@ let _epPlayingEpisode = null;  // episode that is actually playing
 let _epCurrentSeason  = null;  // season currently shown in panel (may differ when browsing)
 let _epSeriesName     = '';
 let _epSeasonCache    = {}; // season number â†’ episode array
+let _epSeriesInfoCache = {};
+let _epSeasonRequestCache = {};
+let _epSeriesRequestCache = {};
 
 function openEpisodePanel() {
     const tvMatch = window.location.pathname.match(/\/tv\/(\d+)\/S(\d+)\/E(\d+)/i);
@@ -78,45 +81,128 @@ function openEpisodePanel() {
 
 let _epLoadedSeason = null;
 
-async function fetchSeriesInfo(seriesId) {
+function applyEpisodeSeriesInfo(seriesId, data) {
+    if (String(seriesId) !== String(_epSeriesId)) return;
+
+    _epSeriesName = data.name || '';
+    episodePanelTitle.textContent = _epSeriesName || 'Episodes';
+
+    let seasons = (data.seasons || []).filter(s => s.season_number > 0);
+    if (!seasons.length) {
+        const total = data.number_of_seasons || 1;
+        for (let i = 1; i <= total; i++) seasons.push({ season_number: i, name: `Season ${i}` });
+    }
+
+    seasonSelect.innerHTML = '';
+    seasons.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.season_number;
+        opt.textContent = s.name || `Season ${s.season_number}`;
+        if (Number(s.season_number) === Number(_epCurrentSeason)) opt.selected = true;
+        seasonSelect.appendChild(opt);
+    });
+
+    if (!seasonSelect.value && seasons.length) {
+        seasonSelect.value = seasons[0].season_number;
+        _epCurrentSeason = Number(seasons[0].season_number);
+    }
+
+    seasonSelect.onchange = () => {
+        const chosen = Number(seasonSelect.value);
+        loadEpisodeSeason(chosen);
+    };
+}
+
+async function prefetchEpisodeData(seriesId, seasonNumber) {
+    if (String(_epSeriesId) !== String(seriesId)) {
+        _epSeriesId = String(seriesId);
+        _epSeasonCache = {};
+        _epLoadedSeason = null;
+    }
+    _epPlayingSeason = Number(seasonNumber);
+    _epCurrentSeason = Number(seasonNumber);
+
     try {
-        const res = await fetch(`${TMDB_PROXY}/tv/${seriesId}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-
-        _epSeriesName  = data.name || '';
-        episodePanelTitle.textContent = _epSeriesName || 'Episodes';
-
-        // Build season selector dropdown (skip season 0 / specials unless only option)
-        let seasons = (data.seasons || []).filter(s => s.season_number > 0);
-        if (!seasons.length) {
-            const total = data.number_of_seasons || 1;
-            for (let i = 1; i <= total; i++) seasons.push({ season_number: i, name: `Season ${i}` });
+        if (!_epSeriesRequestCache[seriesId]) {
+            _epSeriesRequestCache[seriesId] = fetch(`${TMDB_PROXY}/tv/${seriesId}`)
+                .then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                });
         }
 
-        seasonSelect.innerHTML = '';
-        seasons.forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s.season_number;
-            opt.textContent = s.name || `Season ${s.season_number}`;
-            if (Number(s.season_number) === Number(_epCurrentSeason)) opt.selected = true;
-            seasonSelect.appendChild(opt);
-        });
-
-        // Ensure the select actually shows the right season (fallback if none matched)
-        if (!seasonSelect.value && seasons.length) {
-            seasonSelect.value = seasons[0].season_number;
-            _epCurrentSeason   = Number(seasons[0].season_number);
+        const cacheKey = `${seriesId}:${seasonNumber}`;
+        if (!_epSeasonCache[seasonNumber] && !_epSeasonRequestCache[cacheKey]) {
+            _epSeasonRequestCache[cacheKey] = fetch(`${TMDB_PROXY}/tv/${seriesId}/season/${seasonNumber}`)
+                .then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                });
         }
 
-        seasonSelect.onchange = () => {
-            const chosen = Number(seasonSelect.value);
-            // Do NOT overwrite _epCurrentSeason â€” that tracks what's actually playing.
-            // _epLoadedSeason will be updated inside loadEpisodeSeason.
-            loadEpisodeSeason(chosen);
-        };
+        const [seriesData, seasonData] = await Promise.all([
+            _epSeriesInfoCache[seriesId]
+                ? Promise.resolve(_epSeriesInfoCache[seriesId])
+                : _epSeriesRequestCache[seriesId],
+            _epSeasonCache[seasonNumber]
+                ? Promise.resolve({ episodes: _epSeasonCache[seasonNumber] })
+                : _epSeasonRequestCache[cacheKey]
+        ]);
 
-        // Load the currently playing season
+        _epSeriesInfoCache[seriesId] = seriesData;
+        applyEpisodeSeriesInfo(seriesId, seriesData || {});
+        if (String(_epSeriesId) === String(seriesId)) {
+            _epSeasonCache[seasonNumber] = seasonData.episodes || [];
+        }
+        const seasons = (seriesData?.seasons || [])
+            .map(season => Number(season.season_number))
+            .filter(season => Number.isInteger(season) && season > 0);
+
+        for (const seasonToPrefetch of seasons) {
+            if (_epSeasonCache[seasonToPrefetch]) continue;
+            const seasonCacheKey = `${seriesId}:${seasonToPrefetch}`;
+            if (!_epSeasonRequestCache[seasonCacheKey]) {
+                _epSeasonRequestCache[seasonCacheKey] = fetch(
+                    `${TMDB_PROXY}/tv/${seriesId}/season/${seasonToPrefetch}`
+                ).then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                });
+            }
+            _epSeasonRequestCache[seasonCacheKey].then(data => {
+                if (String(_epSeriesId) === String(seriesId)) {
+                    _epSeasonCache[seasonToPrefetch] = data.episodes || [];
+                }
+            }).catch(error => {
+                console.warn(`[EpisodePanel] Prefetch season ${seasonToPrefetch} failed:`, error.message);
+            });
+        }
+        _epLoadedSeason = Number(seasonNumber);
+    } catch (error) {
+        console.warn('[EpisodePanel] Prefetch failed:', error.message);
+    }
+}
+
+async function fetchSeriesInfo(seriesId) {
+    if (_epSeriesInfoCache[seriesId]) {
+        applyEpisodeSeriesInfo(seriesId, _epSeriesInfoCache[seriesId]);
+        if (!_epSeasonCache[_epCurrentSeason]) {
+            loadEpisodeSeason(_epCurrentSeason);
+        }
+        return;
+    }
+
+    try {
+        if (!_epSeriesRequestCache[seriesId]) {
+            _epSeriesRequestCache[seriesId] = fetch(`${TMDB_PROXY}/tv/${seriesId}`)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                });
+        }
+        const data = await _epSeriesRequestCache[seriesId];
+        _epSeriesInfoCache[seriesId] = data;
+        applyEpisodeSeriesInfo(seriesId, data);
         loadEpisodeSeason(_epCurrentSeason);
     } catch (e) {
         console.error('[EpisodePanel] fetchSeriesInfo failed:', e);
@@ -138,9 +224,15 @@ async function loadEpisodeSeason(seasonNumber) {
     episodeList.innerHTML = '';
 
     try {
-        const res = await fetch(`${TMDB_PROXY}/tv/${_epSeriesId}/season/${seasonNumber}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const cacheKey = `${_epSeriesId}:${seasonNumber}`;
+        if (!_epSeasonRequestCache[cacheKey]) {
+            _epSeasonRequestCache[cacheKey] = fetch(`${TMDB_PROXY}/tv/${_epSeriesId}/season/${seasonNumber}`)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                });
+        }
+        const data = await _epSeasonRequestCache[cacheKey];
         const episodes = data.episodes || [];
         _epSeasonCache[seasonNumber] = episodes;
         _epLoadedSeason = seasonNumber;

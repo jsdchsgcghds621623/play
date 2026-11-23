@@ -71,87 +71,65 @@ const remainingTimeDisplay = document.getElementById('remaining-time');
     Sprite is a fixed COLS x ROWS grid of frames. Set the sprite URL per-video
     wherever the rest of that video's metadata gets loaded.
    ------------------------------------------------------------------------- */
-const THUMB_COLS = 10, THUMB_ROWS = 10;
-const THUMB_SPRITE_W = 2000, THUMB_SPRITE_H = 1120;
-const THUMB_FRAME_COUNT = THUMB_COLS * THUMB_ROWS;
-const THUMB_FRAME_W = THUMB_SPRITE_W / THUMB_COLS;
-const THUMB_FRAME_H = THUMB_SPRITE_H / THUMB_ROWS;
 let thumbnailCues = [];
 let thumbnailSpriteWidth = 0;
 let thumbnailSpriteHeight = 0;
-let thumbnailVideo = null;
-let thumbnailHls = null;
-let thumbnailCanvas = null;
-let thumbnailPendingTime = null;
-let thumbnailWorkerActive = false;
+let thumbnailsFromApi = false;
 
 const seekTooltip     = document.getElementById('seek-tooltip');
 const seekThumbImage  = document.getElementById('seek-thumb-image');
 const seekTooltipTime = document.getElementById('seek-tooltip-time');
 
 function setThumbnailSprite(url) {
-    thumbnailCues = [];
-    thumbnailSpriteWidth = 0;
-    thumbnailSpriteHeight = 0;
-    seekThumbImage.style.backgroundImage = `url(${url})`;
+    clearTimelineThumbnails();
 }
 
 function setThumbnailVideoSource(url, cues) {
-    thumbnailCues = cues;
-    thumbnailPendingTime = null;
-    thumbnailWorkerActive = false;
-    if (thumbnailHls) {
-        thumbnailHls.destroy();
-        thumbnailHls = null;
-    }
-    if (thumbnailVideo) {
-        thumbnailVideo.removeAttribute('src');
-        thumbnailVideo.load();
-        thumbnailVideo.remove();
-    }
-    if (!cues.length) return;
+    clearTimelineThumbnails();
+}
 
-    thumbnailVideo = document.createElement('video');
-    thumbnailVideo.muted = true;
-    thumbnailVideo.playsInline = true;
-    thumbnailVideo.preload = 'auto';
-    thumbnailVideo.crossOrigin = 'anonymous';
-    thumbnailVideo.style.cssText = 'position:fixed;left:-10px;top:-10px;width:2px;height:2px;opacity:0;pointer-events:none;';
-    document.body.appendChild(thumbnailVideo);
-
-    if (Hls.isSupported()) {
-        thumbnailHls = new Hls({ lowLatencyMode: false });
-        thumbnailHls.attachMedia(thumbnailVideo);
-        thumbnailHls.on(Hls.Events.MEDIA_ATTACHED, () => thumbnailHls?.loadSource(url));
-    } else if (thumbnailVideo.canPlayType('application/vnd.apple.mpegurl')) {
-        thumbnailVideo.src = url;
-    }
+function clearTimelineThumbnails() {
+    thumbnailsFromApi = false;
+    thumbnailCues = [];
+    thumbnailSpriteWidth = 0;
+    thumbnailSpriteHeight = 0;
+    seekThumbImage.style.display = 'none';
+    seekThumbImage.style.backgroundImage = 'none';
+    seekThumbImage.style.width = '';
+    seekThumbImage.style.height = '';
+    seekThumbImage.style.backgroundSize = '';
+    seekThumbImage.style.backgroundPosition = '';
 }
 
 async function setThumbnailVtt(url) {
+    clearTimelineThumbnails();
+    if (!url) return false;
+
     try {
-        const response = await fetch(url, { cache: 'no-store' });
-        if (!response.ok) return;
+        const vttUrl = new URL(url, window.location.href).href;
+        const response = await fetch(vttUrl, { cache: 'no-store' });
+        if (!response.ok) return false;
         const lines = (await response.text()).split(/\r?\n/);
         const cues = [];
         let start = null;
         let end = null;
 
         for (const line of lines) {
-            const timing = line.match(/^(\d+(?::\d+)?(?::\d+)?\.\d+)\s+-->\s+(\d+(?::\d+)?(?::\d+)?\.\d+)/);
+            const timing = line.match(/^(\d+(?::\d+){1,2}(?:[.,]\d+)?)\s+-->\s+(\d+(?::\d+){1,2}(?:[.,]\d+)?)/);
             if (timing) {
-                start = parseVttTime(timing[1]);
-                end = parseVttTime(timing[2]);
+                start = parseVttTime(timing[1].replace(',', '.'));
+                end = parseVttTime(timing[2].replace(',', '.'));
                 continue;
             }
-            const image = line.trim().match(/^(https?:\/\/[^#]+)(?:#(.+))?$/);
+            const image = line.trim().match(/^([^#\s]+)(?:#(.+))?$/);
             if (image && start !== null && end !== null) {
                 const fragment = new URLSearchParams(image[2] || '');
                 const xywh = (fragment.get('xywh') || '').split(',').map(Number);
-                if (xywh.length !== 4 || xywh.some(value => !Number.isFinite(value))) continue;
+                if (xywh.length !== 4 || xywh.some(value => !Number.isFinite(value))) xywh = [];
                 cues.push({
-                    start, end, url: image[1],
-                    x: xywh[0], y: xywh[1], width: xywh[2], height: xywh[3]
+                    start, end, url: new URL(image[1], vttUrl).href,
+                    x: xywh[0] || 0, y: xywh[1] || 0,
+                    width: xywh[2] || 0, height: xywh[3] || 0
                 });
                 start = null;
                 end = null;
@@ -160,6 +138,7 @@ async function setThumbnailVtt(url) {
 
         if (cues.length) {
             thumbnailCues = cues;
+            thumbnailsFromApi = true;
             seekThumbImage.style.backgroundImage = `url(${cues[0].url})`;
 
             const sprite = new Image();
@@ -168,9 +147,12 @@ async function setThumbnailVtt(url) {
                 thumbnailSpriteHeight = sprite.naturalHeight;
             };
             sprite.src = cues[0].url;
+            return true;
         }
+        return false;
     } catch (error) {
         console.warn('[ThumbnailVtt] Failed to load thumbnail track:', error.message);
+        return false;
     }
 }
 
@@ -181,118 +163,41 @@ function parseVttTime(value) {
 }
 
 function updateThumbnailFrame(hoverTime) {
-    if (!video.duration || !isFinite(video.duration)) return;
-    const displayW = seekThumbImage.offsetWidth || (window.innerWidth <= 600 ? 120 : 160);
-
-    if (thumbnailCues.length) {
-        let low = 0;
-        let high = thumbnailCues.length - 1;
-        let cue = thumbnailCues[0];
-
-        while (low <= high) {
-            const middle = Math.floor((low + high) / 2);
-            const candidate = thumbnailCues[middle];
-            if (hoverTime < candidate.start) {
-                high = middle - 1;
-            } else if (hoverTime >= candidate.end) {
-                low = middle + 1;
-            } else {
-                cue = candidate;
-                break;
-            }
-        }
-
-        if (low > high) {
-            cue = thumbnailCues[Math.max(0, Math.min(low, thumbnailCues.length - 1))];
-        }
-
-        if (thumbnailVideo) {
-            requestThumbnailFrame(hoverTime);
-            return;
-        }
-
-        const cueWidth = cue.width || thumbnailSpriteWidth || THUMB_FRAME_W;
-        const cueHeight = cue.height || thumbnailSpriteHeight || THUMB_FRAME_H;
-        const scale = displayW / cueWidth;
-        const spriteWidth = thumbnailSpriteWidth || Math.max(...thumbnailCues.map(item => item.x + item.width));
-        const spriteHeight = thumbnailSpriteHeight || Math.max(...thumbnailCues.map(item => item.y + item.height));
-        seekThumbImage.style.width = `${displayW}px`;
-        seekThumbImage.style.height = `${cue.height * scale}px`;
-        seekThumbImage.style.backgroundSize = `${spriteWidth * scale}px ${spriteHeight * scale}px`;
-        seekThumbImage.style.backgroundPosition = `${-cue.x * scale}px ${-cue.y * scale}px`;
+    if (!video.duration || !isFinite(video.duration) || !thumbnailCues.length) {
+        seekThumbImage.style.display = 'none';
         return;
     }
+    const displayW = seekThumbImage.offsetWidth || (window.innerWidth <= 600 ? 120 : 160);
+    let low = 0;
+    let high = thumbnailCues.length - 1;
+    let cue = thumbnailCues[0];
 
-    const scale = displayW / THUMB_FRAME_W;
-    seekThumbImage.style.backgroundSize = `${THUMB_SPRITE_W * scale}px ${THUMB_SPRITE_H * scale}px`;
-
-    // Assumes the sprite's 100 frames are spread evenly across the full
-    // video duration. If your sprites use a fixed seconds-per-frame
-    // instead, replace the line below with e.g.: const interval = 5;
-    const interval = video.duration / THUMB_FRAME_COUNT;
-    const index = Math.min(Math.floor(hoverTime / interval), THUMB_FRAME_COUNT - 1);
-    const col = index % THUMB_COLS;
-    const row = Math.floor(index / THUMB_COLS);
-    seekThumbImage.style.backgroundPosition = `${-col * THUMB_FRAME_W * scale}px ${-row * THUMB_FRAME_H * scale}px`;
-}
-
-function requestThumbnailFrame(time) {
-    thumbnailPendingTime = time;
-    if (thumbnailWorkerActive) return;
-
-    thumbnailWorkerActive = true;
-    (async () => {
-        while (thumbnailPendingTime !== null && thumbnailVideo) {
-            const targetTime = thumbnailPendingTime;
-            thumbnailPendingTime = null;
-            const duration = Number.isFinite(thumbnailVideo.duration) ? thumbnailVideo.duration : targetTime + 1;
-            const clampedTime = Math.max(0, Math.min(targetTime, duration - 0.1));
-
-            try {
-                if (Math.abs(thumbnailVideo.currentTime - clampedTime) > 0.3) {
-                    await new Promise(resolve => {
-                        const timer = setTimeout(resolve, 5000);
-                        thumbnailVideo.addEventListener('seeked', () => {
-                            clearTimeout(timer);
-                            resolve();
-                        }, { once: true });
-                        thumbnailVideo.currentTime = clampedTime;
-                    });
-                }
-                if (thumbnailVideo.readyState < 2) {
-                    await thumbnailVideo.play().catch(() => {});
-                    await new Promise(resolve => {
-                        const finish = () => {
-                            clearTimeout(timer);
-                            thumbnailVideo.removeEventListener('loadeddata', finish);
-                            thumbnailVideo.removeEventListener('canplay', finish);
-                            resolve();
-                        };
-                        const timer = setTimeout(finish, 5000);
-                        thumbnailVideo.addEventListener('loadeddata', finish, { once: true });
-                        thumbnailVideo.addEventListener('canplay', finish, { once: true });
-                    });
-                }
-                thumbnailVideo.pause();
-                if (thumbnailVideo.readyState < 2 || !thumbnailVideo.videoWidth || !thumbnailVideo.videoHeight) continue;
-
-                if (!thumbnailCanvas) thumbnailCanvas = document.createElement('canvas');
-                const width = seekThumbImage.offsetWidth || (window.innerWidth <= 600 ? 120 : 160);
-                const height = Math.round(width * thumbnailVideo.videoHeight / thumbnailVideo.videoWidth);
-                thumbnailCanvas.width = width;
-                thumbnailCanvas.height = height;
-                thumbnailCanvas.getContext('2d').drawImage(thumbnailVideo, 0, 0, width, height);
-                seekThumbImage.style.backgroundImage = `url("${thumbnailCanvas.toDataURL('image/jpeg', 0.76)}")`;
-                seekThumbImage.style.width = `${width}px`;
-                seekThumbImage.style.height = `${height}px`;
-                seekThumbImage.style.backgroundSize = `${width}px ${height}px`;
-                seekThumbImage.style.backgroundPosition = '0 0';
-            } catch (error) {
-                console.warn('[ThumbnailFrame] Could not capture preview:', error.message);
-            }
+    while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const candidate = thumbnailCues[middle];
+        if (hoverTime < candidate.start) {
+            high = middle - 1;
+        } else if (hoverTime >= candidate.end) {
+            low = middle + 1;
+        } else {
+            cue = candidate;
+            break;
         }
-        thumbnailWorkerActive = false;
-    })();
+    }
+
+    if (low > high) {
+        cue = thumbnailCues[Math.max(0, Math.min(low, thumbnailCues.length - 1))];
+    }
+
+    const cueWidth = cue.width || thumbnailSpriteWidth || 160;
+    const cueHeight = cue.height || thumbnailSpriteHeight || 90;
+    const scale = displayW / cueWidth;
+    const spriteWidth = thumbnailSpriteWidth || Math.max(...thumbnailCues.map(item => item.x + item.width));
+    const spriteHeight = thumbnailSpriteHeight || Math.max(...thumbnailCues.map(item => item.y + item.height));
+    seekThumbImage.style.width = `${displayW}px`;
+    seekThumbImage.style.height = `${cueHeight * scale}px`;
+    seekThumbImage.style.backgroundSize = `${spriteWidth * scale}px ${spriteHeight * scale}px`;
+    seekThumbImage.style.backgroundPosition = `${-cue.x * scale}px ${-cue.y * scale}px`;
 }
 
 // Shared by hover and drag so the tooltip behaves identically either way
@@ -304,6 +209,12 @@ function showSeekTooltip(clientX, time) {
     const clampedLeft = Math.max(tipHalfW, Math.min(pos, rect.width - tipHalfW));
     seekTooltip.style.left = `${clampedLeft}px`;
     seekTooltipTime.textContent = formatTime(time);
+    updateThumbnailFrame(time);
+    if (thumbnailCues.length) {
+        seekThumbImage.style.display = 'block';
+    } else {
+        seekThumbImage.style.display = 'none';
+    }
     seekTooltip.classList.add('visible');
 }
 function hideSeekTooltip() {

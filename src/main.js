@@ -1,4 +1,4 @@
-﻿import { playerTemplate } from './components/player-shell.js';
+import { playerTemplate } from './components/player-shell.js';
 
 document.body.insertAdjacentHTML('afterbegin', playerTemplate);
 

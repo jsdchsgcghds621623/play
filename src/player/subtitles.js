@@ -350,35 +350,7 @@ async function loadSubtitlesFromWyzie(type, id, season, episode) {
    Sub:    https://{srv.toLowerCase()}.acek-cdn.com/vtt/{prefix}/{folderId}/{filePrefix}{langCode}.vtt
    ------------------------------------------------------------------------- */
 async function loadThumbnailPlaylist(streamUrl, referer) {
-    const sourceUrl = new URL(streamUrl);
-    const playlistUrl = new URL('tiles.m3u8', sourceUrl);
-    sourceUrl.searchParams.forEach((value, key) => playlistUrl.searchParams.set(key, value));
-
-    const playbackUrl = playlistUrl.href;
-    const response = await fetch(playbackUrl, { cache: 'no-store' });
-    if (!response.ok) return false;
-
-    const lines = (await response.text()).split(/\r?\n/);
-    const cues = [];
-    let start = 0;
-    let segmentDuration = null;
-
-    for (const line of lines) {
-        const duration = line.match(/^#EXTINF:([\d.]+)/);
-        if (duration) {
-            segmentDuration = Number(duration[1]);
-            continue;
-        }
-        if (!line.trim() || line.startsWith('#') || segmentDuration === null) continue;
-
-        cues.push({ start, end: start + segmentDuration, x: 0, y: 0 });
-        start += segmentDuration;
-        segmentDuration = null;
-    }
-
-    if (!cues.length) return false;
-    setThumbnailVideoSource(playbackUrl, cues);
-    return true;
+    return false;
 }
 
 async function loadSubtitlesFromUrlset(streamUrl, referer) {
@@ -405,8 +377,6 @@ async function loadSubtitlesFromUrlset(streamUrl, referer) {
         if (!match) return;
 
         const [, srv, prefix, folderId, filePrefix] = match;
-
-        setThumbnailSprite(`https://pixibay.cc/${filePrefix}0000.jpg`);
 
         // Supported CDN domains to try
         const cdnDomains = ['acek-cdn.com', 'dramiyos-cdn.com'];
