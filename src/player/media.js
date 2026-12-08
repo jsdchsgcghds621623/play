@@ -485,7 +485,7 @@ function initHlsPlayer(url, referer = 'https://embed.filmu.in/', useLocalProxy =
     }
 }
 
-const STREAM_API_URL = 'https://vidbolt-axz3.onrender.com/api/stream';
+const STREAM_API_URL = 'https://moon2377-001-site1.itempurl.com/api/stream';
 const BACKUP_STREAM_API_URL = 'https://vidzy-0aej.onrender.com/api/stream';
 const MAIN_STREAM_REFERER = 'https://embed.filmu.in/';
 const BACKUP_STREAM_REFERER = 'https://player.vidzee.wtf/';
