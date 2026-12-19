@@ -8,6 +8,7 @@ const sourceDir = join(rootDir, 'src');
 const playerFile = join(sourceDir, 'index.html');
 const apiDocsFile = join(sourceDir, 'api-docs.html');
 const tmdbApiKey = readTmdbApiKey();
+const firstServerSkip = readFirstServerSkip();
 const port = Number(process.env.PORT || 4000);
 const proxyPath = '/proxy/stream';
 const tmdbApiPath = '/api/tmdb';
@@ -33,6 +34,33 @@ function readTmdbApiKey() {
     value = value.replace(/\s+#.*$/, '').trim();
   }
   return value;
+}
+
+function readFirstServerSkip() {
+  const envEntry = Object.entries(process.env)
+    .find(([name]) => name.toLowerCase() === 'firstserverskip');
+  if (envEntry) {
+    return envEntry[1].trim().replace(/^(['"])(.*)\1$/, '$2').toLowerCase() === 'true';
+  }
+
+  let envText;
+  try {
+    envText = readFileSync(join(rootDir, '.env'), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+
+  const match = envText.match(/^\s*(?:export\s+)?firstserverskip\s*=\s*(.*?)\s*$/im);
+  if (!match) return false;
+
+  let value = match[1].trim();
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1);
+  } else {
+    value = value.replace(/\s+#.*$/, '').trim();
+  }
+  return value.toLowerCase() === 'true';
 }
 
 const contentTypes = {
@@ -234,6 +262,11 @@ const server = createServer((req, res) => {
 
   if (req.method === 'GET' && requestUrl.pathname === '/health') {
     send(res, 200, JSON.stringify({ ok: true, service: 'vidout-player-server' }), 'application/json; charset=utf-8');
+    return;
+  }
+
+  if (req.method === 'GET' && requestUrl.pathname === '/runtime-config.js') {
+    send(res, 200, `window.FIRST_SERVER_SKIP = ${firstServerSkip};`, 'text/javascript; charset=utf-8');
     return;
   }
 

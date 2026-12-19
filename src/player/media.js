@@ -206,6 +206,7 @@ function initHlsPlayer(url, referer = 'https://embed.filmu.in/', useLocalProxy =
     resolvedUsesLocalProxy = useLocalProxy;
     activeCloudflareProxyIndex = 0;
     videoStorageKey = generateStorageKey(url);
+    window._armFirstServerSkipTimer?.();
 
     // Start the Cloudflare country lookup immediately so it can run in
     // parallel with the HLS manifest request.

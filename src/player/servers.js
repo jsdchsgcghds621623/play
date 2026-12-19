@@ -88,7 +88,27 @@ const frameChooseServersButton = serverFrameOverlay.querySelector('.server-frame
 let selectedServerName = 'Moonflix Player';
 let serverFrameLoadTimer = null;
 let serverFrameLoadStartedAt = 0;
+let firstServerSkipTimer = null;
 const SERVER_SPINNER_MIN_VISIBLE_MS = 900;
+const FIRST_SERVER_SKIP_TIMEOUT_MS = 2000;
+
+function clearFirstServerSkipTimer() {
+    clearTimeout(firstServerSkipTimer);
+    firstServerSkipTimer = null;
+}
+
+function armFirstServerSkipTimer() {
+    clearFirstServerSkipTimer();
+    if (window.FIRST_SERVER_SKIP !== true) return;
+
+    firstServerSkipTimer = setTimeout(() => {
+        firstServerSkipTimer = null;
+        switchToNextEmbedServer('Primary server did not start within 5 seconds');
+    }, FIRST_SERVER_SKIP_TIMEOUT_MS);
+}
+
+window._armFirstServerSkipTimer = armFirstServerSkipTimer;
+video.addEventListener('playing', clearFirstServerSkipTimer);
 
 function watchServerFrame(frame) {
     frame.addEventListener('load', () => {
@@ -188,6 +208,8 @@ function closeServerFrame() {
 function openServerFrame(serverName) {
     const option = getCurrentServerOptions().find(item => item.id === serverName || item.name === serverName);
     if (!option) return;
+
+    clearFirstServerSkipTimer();
 
     if (option.id === 'primary') {
         selectedServerName = option.name;
